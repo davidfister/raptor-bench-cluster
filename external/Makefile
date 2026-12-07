@@ -25,7 +25,7 @@ SHARED_SVN_FOLDER:=/projects/rust-qsim
 p := $(SHARED_SVN_BASE)$(SHARED_SVN_FOLDER)
 op := ./output/$(BV)/$(PCT)pct
 
-.PHONY: prepare download-qsim-rust
+.PHONY: prepare download-qsim-rust download-submodule
 
 # ===== JAVA =====
 $(JAR):
@@ -38,6 +38,10 @@ rebuild-jar:
 # ===== MISC =====
 download-qsim-rust:
 	git clone https://github.com/matsim-vsp/matsim-rust.git ../matsim-rust
+
+download-submodule:
+	git submodule deinit -f --all
+	git submodule update --init --recursive
 
 mk-output-folders:
 	mkdir -p $(op)/binpb
@@ -88,7 +92,7 @@ $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb: $(op)/berlin-$(BV)-transitVehicles
 		--output-dir $(op)\
 		--run-id binpb/berlin-$(BV)-$(PCT)pct"
 
-prepare: download-qsim-rust mk-output-folders $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb
+prepare: download-qsim-rust download-submodule mk-output-folders $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb
 
 # ===== RUN SIMULATION =====
 # Used variables:
