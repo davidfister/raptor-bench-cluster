@@ -40,7 +40,6 @@ download-qsim-rust:
 	git clone https://github.com/matsim-vsp/matsim-rust.git ../matsim-rust
 
 download-submodule:
-	git submodule deinit -f --all
 	git submodule update --init --recursive
 
 mk-output-folders:
