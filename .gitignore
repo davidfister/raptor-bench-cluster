@@ -1,0 +1,6 @@
+target/
+logs/
+.tools/
+data/
+*.log
+*.xml.gz

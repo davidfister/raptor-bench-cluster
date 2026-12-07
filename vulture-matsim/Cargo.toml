@@ -1,0 +1,29 @@
+[package]
+name = "matsim-vulture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rust_qsim = {
+    git = "https://github.com/matsim-vsp/parallel_qsim_rust",
+    rev = "e003b3d679f0a1ae3ac2e8b58568387c06b46d3b"
+}
+tonic = "0.14"
+prost = "0.14"
+tonic-prost = "0.14"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+vulture = "0.24"
+flume = "0.11"
+mimalloc = "0.1"
+rustc-hash = "2"
+core_affinity = "0.8"
+
+[build-dependencies]
+tonic-prost-build = "0.14.6"
+
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
