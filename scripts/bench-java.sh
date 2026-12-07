@@ -3,33 +3,64 @@
 #SBATCH --partition=cpu-genoa
 #SBATCH --cpus-per-task=32
 #SBATCH --time=00:10:00
-#SBATCH --job-name=ghz-vulture
-#SBATCH --output=logs/run-raptor_%j.log
-#SBATCH --mem=150G
+#SBATCH --job-name=ghz-java
+#SBATCH --output=logs/bench-java_%j.log
+#SBATCH --mem=600G
 
-#START FROM MAKEFILE DIR
+cd "$SLURM_SUBMIT_DIR"
+ROOT="$PWD"
 
 export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
 set -euo pipefail
 
-LOG_DIR=logs
+LOG_DIR="$ROOT/logs"
+GHZ="$ROOT/.tools/ghz"
+JAVA_DIR="$ROOT/external/parallel-qsim-berlin"
+PROTO="$JAVA_DIR/src/main/proto/routing.proto"
+PAYLOAD="$ROOT/scritps/payload.json"
 
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
 server_node="${nodes[0]}"
 client_node="${nodes[1]}"
 
-PORT=50052
+PORT=50051
 
 host="$server_node$IB_DOMAIN"
-CONFIG_TAG="ghz-vulture"
+CONFIG_TAG="ghz-java"
 THREADS=$(( SRUN_CPUS_PER_TASK > 2 ? SRUN_CPUS_PER_TASK - 2 : 1 ))
 MAX_CONN=${MAX_CONN:-$SRUN_CPUS_PER_TASK}
-(
+ #----------------------------------------------------------------------
+# Environment setup (Conda etc.) TODO: do i need this?
+
+which conda
+conda --version
+
+set +u; conda activate routing; set -u
+
+# Disable colored output for cleaner logs
+export NO_COLOR=1
+
+ #----------------------------------------------------------------------
+# Start the server (Java gRPC router)
+# #----------------------------------------------------------------------
+
+
+NUMA=${NUMA:-""}
+JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
+MEMORY=${MEMORY:-500G}
+
 srun -N1 -n1 -w "$server_node" \
-	--output="$LOG_DIR/${SLURM_JOB_ID}_server.log" \
-	make run ARGS="$THREADS"
-) &
+    --chdir="$JAVA_DIR" \
+    --output="$LOG_DIR/${CONFIG_TAG}_${JOB_SUFFIX}_server.log" \
+	java -Xmx"$MEMORY" -XX:+UseG1GC $NUMA \
+	-Dmatsim.preferLocalDtds=true \
+	-cp parallel-qsim-berlin-*.jar org.matsim.routing.ph.RoutingServerPH \
+	--config "config/berlin-v6.4-10pct.config.xml" \
+	--output "logs/matsim_data_${SLURM_JOB_ID}" \
+	--threads "$THREADS" \
+	--localFiles &
+	
 
 server_pid=$!
 trap 'kill "$server_pid" 2>/dev/null || true' EXIT
@@ -44,11 +75,11 @@ list=()
 
 ghz() {
 	srun -N1 -n1 -w "$client_node" \
-		.tools/ghz --insecure \
-	  	--proto proto/raptor.proto \
+		"$GHZ" --insecure \
+	  	--proto "$PROTO" \
 		--call routing.RoutingService/GetRoute \
 		-D payload.json \
-	  	"$@"\
+	  	"$@" \
 		"$host:$PORT"
 }
 

@@ -4,3 +4,11 @@ logs/
 data/
 *.log
 *.xml.gz
+debug
+target
+.idea/
+*.svg
+perf.data
+*.data
+perf.data.old
+*.data.old
