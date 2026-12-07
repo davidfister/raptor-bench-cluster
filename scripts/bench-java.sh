@@ -4,7 +4,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --time=00:10:00
 #SBATCH --job-name=ghz-java
-#SBATCH --output=logs/bench-java_%j.log
+#SBATCH --output=logs/java/slurm_%j.log
 #SBATCH --mem=600G
 
 cd "$SLURM_SUBMIT_DIR"
@@ -14,7 +14,7 @@ export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
 set -euo pipefail
 
-LOG_DIR="$ROOT/logs"
+LOG_DIR="$ROOT/logs/java/$SLURM_JOB_ID"
 GHZ="$ROOT/.tools/ghz"
 JAVA_DIR="$ROOT/external/parallel-qsim-berlin"
 PROTO="$JAVA_DIR/src/main/proto/routing.proto"
@@ -57,7 +57,7 @@ srun -N1 -n1 -w "$server_node" \
 	-Dmatsim.preferLocalDtds=true \
 	-cp parallel-qsim-berlin-*.jar org.matsim.routing.ph.RoutingServerPH \
 	--config "config/berlin-v6.4-10pct.config.xml" \
-	--output "logs/matsim_data_${SLURM_JOB_ID}" \
+	--output "$LOG_DIR/matsim_data_${SLURM_JOB_ID}" \
 	--threads "$THREADS" \
 	--localFiles &
 	
@@ -78,7 +78,7 @@ ghz() {
 		"$GHZ" --insecure \
 	  	--proto "$PROTO" \
 		--call routing.RoutingService/GetRoute \
-		-D payload.json \
+		-D "$PAYLOAD" \
 	  	"$@" \
 		"$host:$PORT"
 }

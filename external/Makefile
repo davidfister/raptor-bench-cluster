@@ -1,7 +1,7 @@
 JAR := parallel-qsim-berlin-*.jar
 BV := v6.4
 
-RUST_BASE_LIBS := ~/git/parallel_qsim_rust
+RUST_BASE_LIBS := ../matsim-rust
 RUST_BASE := ./src/main/rust
 RUST_BIN := berlin
 
@@ -25,7 +25,7 @@ SHARED_SVN_FOLDER:=/projects/rust-qsim
 p := $(SHARED_SVN_BASE)$(SHARED_SVN_FOLDER)
 op := ./output/$(BV)/$(PCT)pct
 
-.PHONY: prepare install-ghz
+.PHONY: prepare download-qsim-rust
 
 # ===== JAVA =====
 $(JAR):
@@ -36,6 +36,8 @@ rebuild-jar:
 	./mvnw clean package -DskipTests -Dmaven.test.skip=true
 
 # ===== MISC =====
+download-qsim-rust:
+	git clone https://github.com/matsim-vsp/matsim-rust.git ../matsim-rust
 
 mk-output-folders:
 	mkdir -p $(op)/binpb
@@ -86,7 +88,7 @@ $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb: $(op)/berlin-$(BV)-transitVehicles
 		--output-dir $(op)\
 		--run-id binpb/berlin-$(BV)-$(PCT)pct"
 
-prepare: mk-output-folders $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb
+prepare: download-qsim-rust mk-output-folders $(op)/binpb/berlin-$(BV)-$(PCT)pct.ids.binpb
 
 # ===== RUN SIMULATION =====
 # Used variables:

@@ -4,7 +4,7 @@
 #SBATCH --cpus-per-task=32
 #SBATCH --time=00:10:00
 #SBATCH --job-name=ghz-rust
-#SBATCH --output=logs/bench-rust_%j.log
+#SBATCH --output=logs/rust/slurm_%j.log
 #SBATCH --mem=600G
 
 cd "$SLURM_SUBMIT_DIR"
@@ -14,10 +14,10 @@ export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
 set -euo pipefail
 
-LOG_DIR="$ROOT/logs"
+LOG_DIR="$ROOT/logs/rust/$SLURM_JOB_ID"
 GHZ="$ROOT/.tools/ghz"
 PROTO="$ROOT/vulture-matsim/proto/raptor.proto"
-PAYLOAD="$ROOT/scritps/payload.json"
+LOAD="$ROOT/scritps/payload.json"
 
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
 server_node="${nodes[0]}"
@@ -51,7 +51,7 @@ ghz() {
 		"$GHZ" --insecure \
 	  	--proto "$PROTO" \
 		--call routing.RoutingService/GetRoute \
-		-D payload.json \
+		-D "$PAYLOAD" \
 	  	"$@" \
 		"$host:$PORT"
 }

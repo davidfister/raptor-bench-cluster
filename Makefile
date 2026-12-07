@@ -9,6 +9,8 @@ tools/ghz:
 logs:
 	mkdir -p logs
 
+prepare-java-once:
+	$(MAKE) -C external/parallel-qsim-berlin -f ../Makefile prepare
 build-java:
 	$(MAKE) -C external/parallel-qsim-berlin -f ../Makefile rebuild-jar
 

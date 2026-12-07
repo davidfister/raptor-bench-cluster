@@ -12,3 +12,4 @@ perf.data
 *.data
 perf.data.old
 *.data.old
+external/matsim-rust
