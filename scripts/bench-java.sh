@@ -1,7 +1,7 @@
 #!/bin/bash --login
 #SBATCH -N2 -n2
 #SBATCH --partition=cpu-genoa
-#SBATCH --cpus-per-task=32
+#SBATCH --cpus-per-task=192
 #SBATCH --time=00:10:00
 #SBATCH --job-name=ghz-java
 #SBATCH --output=logs/java/slurm_%j.log
@@ -9,6 +9,8 @@
 
 cd "$SLURM_SUBMIT_DIR"
 ROOT="$PWD"
+
+CPUS_FOR_SERVER=$1
 
 export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
@@ -18,7 +20,7 @@ LOG_DIR="$ROOT/logs/java/$SLURM_JOB_ID"
 GHZ="$ROOT/.tools/ghz"
 JAVA_DIR="$ROOT/external/parallel-qsim-berlin"
 PROTO="$JAVA_DIR/src/main/proto/routing.proto"
-PAYLOAD="$ROOT/scritps/payload.json"
+PAYLOAD="$ROOT/scripts/payload.json"
 
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
 server_node="${nodes[0]}"
@@ -28,8 +30,10 @@ PORT=50051
 
 host="$server_node$IB_DOMAIN"
 CONFIG_TAG="ghz-java"
-THREADS=$(( SRUN_CPUS_PER_TASK > 2 ? SRUN_CPUS_PER_TASK - 2 : 1 ))
+THREADS=$(( CPUS_FOR_SERVER > 2 ? CPUS_FOR_SERVER - 2 : 1 ))
 MAX_CONN=${MAX_CONN:-$SRUN_CPUS_PER_TASK}
+JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
+
  #----------------------------------------------------------------------
 # Environment setup (Conda etc.) TODO: do i need this?
 
@@ -47,16 +51,15 @@ export NO_COLOR=1
 
 
 NUMA=${NUMA:-""}
-JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
-MEMORY=${MEMORY:-500G}
-
+MEMORY=${MEMORY:-550G}
+JAR=$(ls "$JAVA_DIR"/parallel-qsim-berlin-*.jar | head -n1)
 srun -N1 -n1 -w "$server_node" \
     --chdir="$JAVA_DIR" \
     --output="$LOG_DIR/${CONFIG_TAG}_${JOB_SUFFIX}_server.log" \
 	java -Xmx"$MEMORY" -XX:+UseG1GC $NUMA \
 	-Dmatsim.preferLocalDtds=true \
-	-cp parallel-qsim-berlin-*.jar org.matsim.routing.ph.RoutingServerPH \
-	--config "config/berlin-v6.4-10pct.config.xml" \
+	-cp "$JAR" org.matsim.routing.ph.RoutingServerPH \
+	--config "../config/berlin-v6.4-10pct.config.xml" \
 	--output "$LOG_DIR/matsim_data_${SLURM_JOB_ID}" \
 	--threads "$THREADS" \
 	--localFiles &
@@ -86,7 +89,7 @@ ghz() {
 #warmup
 ghz -c 4 -n 2000 > /dev/null
 
-while (( i <= ${SLURM_CPUS_PER_TASK:-1} * 4 )); do
+while (( i <= ${CPUS_FOR_SERVER:-1} * 4 )); do
     list+=("$i")
     i=$((i * 2))
 done

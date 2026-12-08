@@ -13,3 +13,4 @@ perf.data
 perf.data.old
 *.data.old
 external/matsim-rust
+scripts/*json

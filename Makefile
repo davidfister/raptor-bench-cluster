@@ -14,12 +14,14 @@ prepare-java-once:
 build-java:
 	$(MAKE) -C external/parallel-qsim-berlin -f ../Makefile rebuild-jar
 
-
 build-rust:
 	$(MAKE) -C vulture-matsim build
 
+CPUS ?= 1
+PARTITION ?= cpu-genoa
+
 bench-rust: tools/ghz logs
-	sbatch scripts/bench-rust.sh
+	sbatch --partition=$(PARTITION) scripts/bench-rust.sh $(CPUS)
 
 bench-java: tools/ghz logs
-	sbatch scripts/bench-java.sh
+	sbatch --partition=$(PARTITION) scripts/bench-java.sh $(CPUS)

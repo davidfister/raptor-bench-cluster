@@ -1,7 +1,7 @@
 #!/bin/bash --login
 #SBATCH -N2 -n2
 #SBATCH --partition=cpu-genoa
-#SBATCH --cpus-per-task=32
+#SBATCH --cpus-per-task=192
 #SBATCH --time=00:10:00
 #SBATCH --job-name=ghz-rust
 #SBATCH --output=logs/rust/slurm_%j.log
@@ -10,14 +10,17 @@
 cd "$SLURM_SUBMIT_DIR"
 ROOT="$PWD"
 
+CPUS_FOR_SERVER=$1
+
 export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
 set -euo pipefail
 
 LOG_DIR="$ROOT/logs/rust/$SLURM_JOB_ID"
 GHZ="$ROOT/.tools/ghz"
-PROTO="$ROOT/vulture-matsim/proto/raptor.proto"
-LOAD="$ROOT/scritps/payload.json"
+JAVA_DIR="$ROOT/external/parallel-qsim-berlin"
+PROTO="$JAVA_DIR/src/main/proto/routing.proto"
+PAYLOAD="$ROOT/scripts/payload.json"
 
 nodes=($(scontrol show hostnames "$SLURM_NODELIST"))
 server_node="${nodes[0]}"
@@ -27,12 +30,14 @@ PORT=50052
 
 host="$server_node$IB_DOMAIN"
 CONFIG_TAG="ghz-vulture"
-THREADS=$(( SRUN_CPUS_PER_TASK > 2 ? SRUN_CPUS_PER_TASK - 2 : 1 ))
+THREADS=$(( CPUS_FOR_SERVER > 2 ? CPUS_FOR_SERVER - 2 : 1 ))
 MAX_CONN=${MAX_CONN:-$SRUN_CPUS_PER_TASK}
+JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
+
 (
 srun -N1 -n1 -w "$server_node" \
-	--output="$LOG_DIR/${SLURM_JOB_ID}_server.log" \
-	make -C "$ROOT/vulture-matsim" run ARGS="$THREADS"
+	--output="$LOG_DIR/${CONFIG_TAG}_${JOB_SUFFIX}_server.log" \
+	make -C "$ROOT/vulture-matsim" run ARGS="$CPUS_FOR_SERVER"
 ) &
 
 server_pid=$!
@@ -59,7 +64,7 @@ ghz() {
 #warmup
 ghz -c 4 -n 2000 > /dev/null
 
-while (( i <= ${SLURM_CPUS_PER_TASK:-1} * 4 )); do
+while (( i <= ${CPUS_FOR_SERVER:-1} * 4 )); do
     list+=("$i")
     i=$((i * 2))
 done

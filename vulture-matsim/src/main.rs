@@ -1,59 +1,54 @@
 mod matsim;
 
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use matsim::MatsimTimetable;
-use rustc_hash::FxHashMap;
-use tokio::sync::{oneshot, OnceCell};
+use tokio::sync::{oneshot, Notify};
 use tonic::{transport::Server, Request, Response, Status};
 use vulture::{RaptorCachePool, SecondOfDay, Timetable, Transfers};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+// Generated from the SAME routing.proto the Java server uses.
 pub mod routing {
     tonic::include_proto!("routing");
 }
 
 use routing::routing_service_server::{RoutingService, RoutingServiceServer};
-use routing::{Request as RouteRequest, Response as RouteResponse};
+use routing::{leg, GenericRoute, Leg, Request as RouteRequest, Response as RouteResponse};
 
 // ------------------------------------------------------------
 // Configuration
 // ------------------------------------------------------------
 
-// Set to true only if you want to measure cache hits.
-// Must be false when benchmarking RAPTOR throughput.
-const CACHE_IDENTICAL_REQUESTS: bool = false;
+const TIMETABLE_PATH: &str = "data/berlin-v7.1-10pct_transitSchedule.xml";
+const ADDRESS: &str = "0.0.0.0:50052";
 
-const MAX_RESULT_CACHE_ENTRIES: usize = 4096;
+// Same value as `maxTransfers` in SwissRailRaptorCore.calcLeastCostRoute.
+// (Java additionally stops 2 rounds after the first arrival; RAPTOR here stops
+// when no stop improves anymore.)
+
+// Thanks claude. This is the biggest questionmark so far. 
+// How can i create comparable restults for Java and Rust.
+// I assume the stop after 2 rounds to be much faster than 20 rounds.
+const MAX_TRANSFERS: u8 = 10;
+
 const JOB_QUEUE_CAPACITY: usize = 4096;
 const DEFAULT_IO_THREADS: usize = 4;
+const NS_PER_SEC: u64 = 1_000_000_000;
 
 // ------------------------------------------------------------
 // Types
 // ------------------------------------------------------------
 
-#[derive(Clone, Copy, Hash, PartialEq, Eq)]
-struct RouteKey {
-    start_x: u64,
-    start_y: u64,
-    destination_x: u64,
-    destination_y: u64,
-    rounds: u8,
-}
-
-type CachedResult = Result<Option<u64>, String>;
-type RouteCell = Arc<OnceCell<CachedResult>>;
-
 struct Job {
-    start_x: f64,
-    start_y: f64,
-    destination_x: f64,
-    destination_y: f64,
-    rounds: u8,
+    from: (f64, f64),
+    to: (f64, f64),
+    departure_secs: u32,
 }
 
+/// Reply = earliest arrival (seconds), or None if no journey exists.
 type JobMessage = (Job, oneshot::Sender<Option<u64>>);
 
 // ------------------------------------------------------------
@@ -62,44 +57,8 @@ type JobMessage = (Job, oneshot::Sender<Option<u64>>);
 
 #[derive(Clone)]
 struct MyRoutingService {
-    // Queue into the dedicated compute threads.
-    jobs: flume::Sender<JobMessage>,
-
-    // Only used when CACHE_IDENTICAL_REQUESTS is true.
-    result_cache: Arc<RwLock<FxHashMap<RouteKey, RouteCell>>>,
-}
-
-impl MyRoutingService {
-    fn get_or_create_cell(&self, key: RouteKey) -> RouteCell {
-        if let Ok(cache) = self.result_cache.read() {
-            if let Some(cell) = cache.get(&key) {
-                return Arc::clone(cell);
-            }
-        }
-
-        let Ok(mut cache) = self.result_cache.write() else {
-            return Arc::new(OnceCell::new());
-        };
-
-        if !cache.contains_key(&key) && cache.len() >= MAX_RESULT_CACHE_ENTRIES {
-            cache.clear();
-        }
-
-        Arc::clone(cache.entry(key).or_insert_with(|| Arc::new(OnceCell::new())))
-    }
-
-    async fn dispatch(&self, job: Job) -> CachedResult {
-        let (reply_tx, reply_rx) = oneshot::channel();
-
-        self.jobs
-            .send_async((job, reply_tx))
-            .await
-            .map_err(|_| "compute pool shut down".to_string())?;
-
-        reply_rx
-            .await
-            .map_err(|_| "compute worker dropped the request".to_string())
-    }
+    jobs: flume::Sender<JobMessage>, // queue into the dedicated compute threads
+    shutdown: Arc<Notify>,
 }
 
 #[tonic::async_trait]
@@ -108,49 +67,66 @@ impl RoutingService for MyRoutingService {
         &self,
         request: Request<RouteRequest>,
     ) -> Result<Response<RouteResponse>, Status> {
-        let request = request.into_inner();
+        let req = request.into_inner();
 
-        let start = request
-            .start
-            .ok_or_else(|| Status::invalid_argument("Missing start coordinate"))?;
-        let destination = request
-            .destination
-            .ok_or_else(|| Status::invalid_argument("Missing destination coordinate"))?;
-        let rounds = u8::try_from(request.rounds).map_err(|_| {
-            Status::invalid_argument("Invalid rounds: expected a value between 0 and 255")
-        })?;
+        let from = req
+            .from
+            .ok_or_else(|| Status::invalid_argument("Missing `from` coordinate"))?;
+        let to = req
+            .to
+            .ok_or_else(|| Status::invalid_argument("Missing `to` coordinate"))?;
 
+        let departure_secs = req.departure_time_ns / NS_PER_SEC;
+        let departure_secs_u32 = u32::try_from(departure_secs)
+            .map_err(|_| Status::invalid_argument("departure_time_ns out of range"))?;
+
+        // hand the job to a compute thread and wait for its answer
+        let (reply_tx, reply_rx) = oneshot::channel();
         let job = Job {
-            start_x: start.x as f64,
-            start_y: start.y as f64,
-            destination_x: destination.x as f64,
-            destination_y: destination.y as f64,
-            rounds,
+            from: (from.x, from.y),
+            to: (to.x, to.y),
+            departure_secs: departure_secs_u32,
+        };
+        self.jobs
+            .send_async((job, reply_tx))
+            .await
+            .map_err(|_| Status::unavailable("compute pool shut down"))?;
+        let arrival = reply_rx
+            .await
+            .map_err(|_| Status::internal("compute worker dropped the request"))?;
+
+        // No journey -> OK with no legs (see notes: check what the Java server does here).
+        let legs = match arrival {
+            Some(arrival_secs) => {
+                let trav_ns = arrival_secs.saturating_sub(departure_secs) * NS_PER_SEC;
+                vec![Leg {
+                    mode: "pt".to_string(),
+                    routing_mode: "pt".to_string(),
+                    dep_time_ns: Some(req.departure_time_ns),
+                    trav_time_ns: Some(trav_ns),
+                    attributes: Default::default(),
+                    route: Some(leg::Route::GenericRoute(GenericRoute {
+                        start_link: req.from_link_id,
+                        end_link: req.to_link_id,
+                        trav_time_ns: Some(trav_ns),
+                        distance: None,
+                        veh_id: None,
+                    })),
+                }]
+            }
+            None => vec![],
         };
 
-        let result: CachedResult = if CACHE_IDENTICAL_REQUESTS {
-            let key = RouteKey {
-                start_x: job.start_x.to_bits(),
-                start_y: job.start_y.to_bits(),
-                destination_x: job.destination_x.to_bits(),
-                destination_y: job.destination_y.to_bits(),
-                rounds,
-            };
-            let cell = self.get_or_create_cell(key);
-            cell.get_or_init(|| self.dispatch(job)).await.clone()
-        } else {
-            self.dispatch(job).await
-        };
+        Ok(Response::new(RouteResponse {
+            legs,
+            activities: vec![],
+            request_id: req.request_id, // echoed, like the Java server
+        }))
+    }
 
-        match result {
-            Ok(Some(duration)) => Ok(Response::new(RouteResponse {
-                duration_seconds: duration,
-            })),
-            Ok(None) => Err(Status::not_found(
-                "No journey found between the requested coordinates",
-            )),
-            Err(error) => Err(Status::internal(error)),
-        }
+    async fn shutdown(&self, _: Request<()>) -> Result<Response<()>, Status> {
+        self.shutdown.notify_one();
+        Ok(Response::new(()))
     }
 }
 
@@ -173,20 +149,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(8)
     });
     let io_threads = parse_arg(2).unwrap_or(DEFAULT_IO_THREADS);
-
-    println!(
-        "Compute threads: {}, IO threads: {}",
-        compute_threads, io_threads
-    );
+    println!("Compute threads: {compute_threads}, IO threads: {io_threads}");
 
     // Load timetable once (before the runtime exists).
-    let timetable = Arc::new(MatsimTimetable::from_file(
-        "data/berlin-v7.1-10pct_transitSchedule.xml",
-    ));
+    let timetable = Arc::new(MatsimTimetable::from_file(TIMETABLE_PATH));
     println!("{} stops, {} routes", timetable.n_stops(), timetable.n_routes());
 
     let cache_pool = Arc::new(RaptorCachePool::for_timetable(&*timetable));
-    println!("Vulture routing cache pool initialized");
 
     // ---- dedicated compute threads ----
     let (job_tx, job_rx) = flume::bounded::<JobMessage>(JOB_QUEUE_CAPACITY);
@@ -196,11 +165,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let rx = job_rx.clone();
         let timetable = Arc::clone(&timetable);
         let cache_pool = Arc::clone(&cache_pool);
-        let core = if core_ids.is_empty() {
-            None
-        } else {
-            Some(core_ids[i % core_ids.len()])
-        };
+        let core = core_ids.get(i % core_ids.len().max(1)).copied();
 
         std::thread::Builder::new()
             .name(format!("raptor-{i}"))
@@ -213,8 +178,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut cache = cache_pool.checkout();
 
                 while let Ok((job, reply)) = rx.recv() {
-                    let origins = timetable.stops_near(job.start_x, job.start_y);
-                    let targets = timetable.stops_near(job.destination_x, job.destination_y);
+                    let origins = timetable.stops_near(job.from.0, job.from.1);
+                    let targets = timetable.stops_near(job.to.0, job.to.1);
 
                     let result = if origins.is_empty() || targets.is_empty() {
                         None
@@ -223,8 +188,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .query()
                             .from(origins)
                             .to(targets)
-                            .max_transfers(Transfers::from(job.rounds))
-                            .depart_at(SecondOfDay::ZERO)
+                            .max_transfers(Transfers::from(MAX_TRANSFERS))
+                            .depart_at(SecondOfDay::from_secs(job.departure_secs))
                             .run_with_cache(&mut cache)
                             .into_iter()
                             .map(|j| u64::from(j.arrival().as_secs()))
@@ -243,26 +208,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
 
+    let shutdown = Arc::new(Notify::new());
     let service = MyRoutingService {
         jobs: job_tx,
-        result_cache: Arc::new(RwLock::new(FxHashMap::with_capacity_and_hasher(
-            1024,
-            Default::default(),
-        ))),
+        shutdown: Arc::clone(&shutdown),
     };
 
-    let address = "0.0.0.0:50052".parse()?;
-    println!("Vulture routing server listening on {}", address);
+    let address = ADDRESS.parse()?;
+    println!("Vulture routing server listening on {address}");
 
     runtime.block_on(async move {
         Server::builder()
             .tcp_nodelay(true)
-            .initial_stream_window_size(Some(1 << 20))
-            .initial_connection_window_size(Some(4 << 20))
-            .http2_adaptive_window(Some(true))
-            .max_concurrent_streams(Some(1024))
             .add_service(RoutingServiceServer::new(service))
-            .serve(address)
+            .serve_with_shutdown(address, async move { shutdown.notified().await })
             .await
     })?;
 
