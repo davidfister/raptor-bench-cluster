@@ -2759,8 +2759,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vulture"
 version = "0.24.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ae89bc5a087540d13101aeaf3cb5d9d96a7a037b76e0bcf118c216b2a32d17d"
+source = "git+https://github.com/davidfister/vulture?rev=f677d5bb64425fabc3734978f912bf31919a46ce#f677d5bb64425fabc3734978f912bf31919a46ce"
 dependencies = [
  "chrono",
  "fixedbitset",
