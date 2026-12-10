@@ -16,7 +16,8 @@ export SRUN_CPUS_PER_TASK=$SLURM_CPUS_PER_TASK #TODO do i need this?
 
 set -euo pipefail
 
-LOG_DIR="$ROOT/logs/rust/$SLURM_JOB_ID"
+TAG=${2:-untagged}
+LOG_DIR="$ROOT/logs/rust/$TAG/$SLURM_JOB_ID"
 GHZ="$ROOT/.tools/ghz"
 JAVA_DIR="$ROOT/external/parallel-qsim-berlin"
 PROTO="$JAVA_DIR/src/main/proto/routing.proto"

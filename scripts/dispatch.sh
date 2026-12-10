@@ -15,7 +15,7 @@ mkdir -p logs/java logs/rust
 dependency=""
 for cpus in ${CPUS_LIST//,/ }; do
     for server in java rust; do
-        job=$(sbatch --parsable --partition="$PARTITION" $dependency "scripts/bench-$server.sh" "$cpus")
+        job=$(sbatch --parsable --partition="$PARTITION" $dependency "scripts/bench-$server.sh" "$cpus" "$TAG")
         echo "bench-$server CPUS=$cpus: job $job"
         dependency="--dependency=afterany:$job"
     done
