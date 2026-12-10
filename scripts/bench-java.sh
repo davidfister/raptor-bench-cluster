@@ -2,7 +2,7 @@
 #SBATCH -N2 -n2
 #SBATCH --partition=cpu-genoa
 #SBATCH --cpus-per-task=192
-#SBATCH --time=00:10:00
+#SBATCH --time=00:30:00
 #SBATCH --job-name=ghz-java
 #SBATCH --output=logs/java/slurm_%j.log
 #SBATCH --mem=600G
@@ -31,6 +31,7 @@ PORT=50051
 host="$server_node$IB_DOMAIN"
 CONFIG_TAG="ghz-java"
 THREADS=$(( CPUS_FOR_SERVER > 2 ? CPUS_FOR_SERVER - 2 : 1 ))
+
 MAX_CONN=${MAX_CONN:-$SRUN_CPUS_PER_TASK}
 JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
 
@@ -50,13 +51,14 @@ export NO_COLOR=1
 # #----------------------------------------------------------------------
 
 
-NUMA=${NUMA:-""}
-MEMORY=${MEMORY:-550G}
+NUMA=${NUMA:-"-XX:+UseNUMA"}
+MEMORY=${MEMORY:-31G}
 JAR=$(ls "$JAVA_DIR"/parallel-qsim-berlin-*.jar | head -n1)
-srun -N1 -n1 -w "$server_node" \
+srun -N1 -n1 -w "$server_node" --cpus-per-task="$CPUS_FOR_SERVER" \
     --chdir="$JAVA_DIR" \
     --output="$LOG_DIR/${CONFIG_TAG}_${JOB_SUFFIX}_server.log" \
-	java -Xmx"$MEMORY" -XX:+UseG1GC $NUMA \
+	java -Xmx"$MEMORY" \
+	 $NUMA \
 	-Dmatsim.preferLocalDtds=true \
 	-cp "$JAR" org.matsim.routing.ph.RoutingServerPH \
 	--config "../config/berlin-v6.4-10pct.config.xml" \
@@ -97,7 +99,7 @@ done
 for c in "${list[@]}"; do
 	conn=$(( c < MAX_CONN ? c : MAX_CONN ))
 	
-	ghz -c "$c" --connections="$conn" -z 10s -O pretty -o "$LOG_DIR/cpus${SLURM_CPUS_PER_TASK}_threads${THREADS}_concurrency${c}_${SLURM_JOB_ID}.json"
+	ghz -c "$c" --connections="$conn" -z 10s -O pretty -o "$LOG_DIR/cpus${CPUS_FOR_SERVER}_threads${THREADS}_concurrency${c}_${SLURM_JOB_ID}.json"
 done
 
 

@@ -1,4 +1,4 @@
-.PHONY: tools logs build-rust bench-rust bench-java responses-java responses-rust compare-responses
+.PHONY: tools logs build-rust bench-rust bench-java responses-java responses-rust compare-responses bench-all
 
 tools: tools/ghz tools/grpcurl
 
@@ -30,6 +30,10 @@ bench-rust: tools/ghz logs
 
 bench-java: tools/ghz logs
 	sbatch --partition=$(PARTITION) scripts/bench-java.sh $(CPUS)
+
+#make bench-all PARTITION=cpu-genoa CPUS=192,128,64
+bench-all: tools/ghz logs build-rust
+	bash scripts/dispatch.sh $(PARTITION) $(CPUS)
 
 N ?= 500
 

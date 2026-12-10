@@ -2,7 +2,7 @@
 #SBATCH -N2 -n2
 #SBATCH --partition=cpu-genoa
 #SBATCH --cpus-per-task=192
-#SBATCH --time=00:10:00
+#SBATCH --time=00:30:00
 #SBATCH --job-name=ghz-rust
 #SBATCH --output=logs/rust/slurm_%j.log
 #SBATCH --mem=600G
@@ -31,13 +31,14 @@ PORT=50052
 host="$server_node$IB_DOMAIN"
 CONFIG_TAG="ghz-vulture"
 THREADS=$(( CPUS_FOR_SERVER > 2 ? CPUS_FOR_SERVER - 2 : 1 ))
+export TOKIO_WORKER_THREADS=2
 MAX_CONN=${MAX_CONN:-$SRUN_CPUS_PER_TASK}
 JOB_SUFFIX=${SLURM_JOB_ID:-$(date +%s)}
 
 (
-srun -N1 -n1 -w "$server_node" \
+srun -N1 -n1 -w "$server_node" --cpus-per-task="$CPUS_FOR_SERVER" \
 	--output="$LOG_DIR/${CONFIG_TAG}_${JOB_SUFFIX}_server.log" \
-	make -C "$ROOT/vulture-matsim" run ARGS="$CPUS_FOR_SERVER"
+	make -C "$ROOT/vulture-matsim" run ARGS="$THREADS"
 ) &
 
 server_pid=$!
@@ -72,7 +73,7 @@ done
 for c in "${list[@]}"; do
 	conn=$(( c < MAX_CONN ? c : MAX_CONN ))
 	
-	ghz -c "$c" --connections="$conn" -z 10s -O pretty -o "$LOG_DIR/cpus${SLURM_CPUS_PER_TASK}_threads${THREADS}_concurrency${c}_${SLURM_JOB_ID}.json"
+	ghz -c "$c" --connections="$conn" -z 10s -O pretty -o "$LOG_DIR/cpus${CPUS_FOR_SERVER}_threads${THREADS}_concurrency${c}_${SLURM_JOB_ID}.json"
 done
 
 
