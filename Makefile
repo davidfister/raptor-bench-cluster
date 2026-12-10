@@ -26,14 +26,14 @@ CPUS ?= 1
 PARTITION ?= cpu-genoa
 
 bench-rust: tools/ghz logs
-	sbatch --partition=$(PARTITION) scripts/bench-rust.sh $(CPUS)
+	sbatch --partition=$(PARTITION) scripts/bench-rust.sh $(CPUS) $(TAG)
 
 bench-java: tools/ghz logs
-	sbatch --partition=$(PARTITION) scripts/bench-java.sh $(CPUS)
+	sbatch --partition=$(PARTITION) scripts/bench-java.sh $(CPUS) $(TAG)
 
-#make bench-all PARTITION=cpu-genoa CPUS=192,128,64
+#make bench-all PARTITION=cpu-genoa CPUS=192,128,64 TAG=tag
 bench-all: tools/ghz logs build-rust
-	bash scripts/dispatch.sh $(PARTITION) $(CPUS)
+	bash scripts/dispatch.sh $(PARTITION) $(CPUS) $(TAG) $(TAG)
 
 N ?= 500
 
