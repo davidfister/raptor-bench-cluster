@@ -1,16 +1,21 @@
-.PHONY: tools logs build-rust bench-rust bench-java
+.PHONY: tools logs build-rust bench-rust bench-java responses-java responses-rust compare-responses
 
-tools: tools/ghz
+tools: tools/ghz tools/grpcurl
 
 tools/ghz:
 	mkdir -p .tools
 	GOBIN="$(CURDIR)/.tools" go install github.com/bojand/ghz/cmd/ghz@latest
+
+tools/grpcurl:
+	mkdir -p .tools
+	GOBIN="$(CURDIR)/.tools" go install github.com/fullstorydev/grpcurl/cmd/grpcurl@latest
 
 logs:
 	mkdir -p logs
 
 prepare-java-once:
 	$(MAKE) -C external/parallel-qsim-berlin -f ../Makefile prepare
+	
 build-java:
 	$(MAKE) -C external/parallel-qsim-berlin -f ../Makefile rebuild-jar
 
@@ -25,3 +30,14 @@ bench-rust: tools/ghz logs
 
 bench-java: tools/ghz logs
 	sbatch --partition=$(PARTITION) scripts/bench-java.sh $(CPUS)
+
+N ?= 500
+
+responses-java: tools/grpcurl logs
+	sbatch --partition=$(PARTITION) scripts/run-requests.sh java $(N)
+
+responses-rust: tools/grpcurl logs
+	sbatch --partition=$(PARTITION) scripts/run-requests.sh rust $(N)
+
+compare-responses:
+	scripts/compare-responses.sh
