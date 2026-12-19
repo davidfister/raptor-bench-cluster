@@ -204,6 +204,9 @@ impl Schedule {
         // Java stops 2 rounds after the first round that reaches the destination and takes
         // the cheapest route (ties: fewer transfers). Skip journeys that `rides` cannot
         // rebuild: they chain footpaths, which Java does not.
+        
+        // The comment above is mostly outdated as the vulture fork now also uses the heuristic. 
+        // I keep it for now because i ran the tests on the cluster with this.
         let last_round = first_arrival(&journeys).unwrap_or(0) + ROUNDS_AFTER_FIRST_ARRIVAL;
         let mut candidates: Vec<(f64, &Journey)> = (journeys.iter())
             .filter(|j| !j.plan.is_empty() && j.plan.len() <= last_round)
